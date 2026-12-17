@@ -2,9 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { funnel } from '../config/funnel.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
-const routes=['optin-1','apply-1','processing-mpp1','approved-mpp','approved-27-mpp','disclaimer'];
+const routes=[
+  'optin-1','apply-1','processing-mpp1','approved-mpp','approved-27-mpp',
+  'upgrade1-mpp1','upgrade2-mpp1','ecash-mpp1','ecash-mpp3','iiebooks1','disclaimer'
+];
 
 test('every public funnel page is mirrored and uses local source assets',async()=>{
   for(const route of routes){
@@ -33,4 +37,13 @@ test('public route graph points to the recovered local pages',async()=>{
   assert.match(approved,/href=["']\/checkout/);
   const discount=await readFile(path.join(root,'approved-27-mpp','index.html'),'utf8');
   assert.match(discount,/\/checkout\?offer=discount/);
+});
+
+test('recovered paid offer graph preserves every upsell and downsell',()=>{
+  assert.deepEqual(
+    Object.values(funnel.offers).map(({amount})=>amount),
+    [97,79,147,110,29]
+  );
+  assert.equal(funnel.offers['/upgrade1-mpp1'].decline,'/upgrade2-mpp1');
+  assert.equal(funnel.offers['/ecash-mpp1'].decline,'/ecash-mpp3');
 });

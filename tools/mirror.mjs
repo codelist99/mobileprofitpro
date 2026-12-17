@@ -2,7 +2,10 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const root=path.resolve(import.meta.dirname,'..');
-const routes=['optin-1','apply-1','processing-mpp1','approved-mpp','approved-27-mpp','disclaimer'];
+const routes=[
+  'optin-1','apply-1','processing-mpp1','approved-mpp','approved-27-mpp',
+  'upgrade1-mpp1','upgrade2-mpp1','ecash-mpp1','ecash-mpp3','iiebooks1','disclaimer'
+];
 const origin='https://go.mobileprofitpro.com';
 const replacements=new Map([
   ['https://rdr.mobileprofitpro.com/rdr/femTkQFfZj','/approved-mpp'],
@@ -12,6 +15,11 @@ const replacements=new Map([
   ['https://www.checkout-ds24.com/product/638888','/checkout?offer=discount'],
   ['https://go.mobileprofitpro.com/approved-mpp1','/approved-mpp'],
   ['https://go.mobileprofitpro.com/approved-27-mpp1','/approved-27-mpp'],
+  ['https://go.mobileprofitpro.com/upgrade1-mpp1','/upgrade1-mpp1'],
+  ['https://go.mobileprofitpro.com/upgrade2-mpp1','/upgrade2-mpp1'],
+  ['https://go.mobileprofitpro.com/ecash-mpp1','/ecash-mpp1'],
+  ['https://go.mobileprofitpro.com/ecash-mpp3','/ecash-mpp3'],
+  ['https://go.mobileprofitpro.com/iiebooks1','/iiebooks1'],
   ['https://go.mobileprofitpro.com/processing-mpp1','/processing-mpp1'],
   ['https://go.mobileprofitpro.com/apply-1','/apply-1'],
   ['https://go.mobileprofitpro.com/apply-0','/apply-1'],

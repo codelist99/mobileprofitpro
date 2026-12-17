@@ -1,0 +1,30 @@
+export const funnel={
+  frontEnd:{
+    standard:{productId:'638877',amount:37,route:'/approved-mpp'},
+    discount:{productId:'638888',amount:27,route:'/approved-27-mpp'},
+    firstUpsell:'/upgrade1-mpp1'
+  },
+  offers:{
+    '/upgrade1-mpp1':{
+      key:'mpp-upgrade-97',productId:'638893',amount:97,
+      accept:'/ecash-mpp1',decline:'/upgrade2-mpp1'
+    },
+    '/upgrade2-mpp1':{
+      key:'mpp-upgrade-79',productId:'638896',amount:79,
+      accept:'/ecash-mpp1',decline:'/ecash-mpp1'
+    },
+    '/ecash-mpp1':{
+      key:'ecash-generator-147',productId:'638899',amount:147,
+      accept:'/iiebooks1',decline:'/ecash-mpp3'
+    },
+    '/ecash-mpp3':{
+      key:'ecash-generator-110',productId:'638900',amount:110,
+      accept:'/iiebooks1',decline:'/iiebooks1'
+    },
+    '/iiebooks1':{
+      key:'infinite-income-ebooks-29',productId:'638902',amount:29,
+      accept:'/thank-you',decline:'/thank-you'
+    }
+  }
+};
+
