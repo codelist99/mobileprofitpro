@@ -1,4 +1,10 @@
 {
   "version": 2,
-  "rewrites": [{ "source": "/(.*)", "destination": "/api/index.mjs?__path=$1" }]
+  "redirects": [
+    { "source": "/", "destination": "/optin-1", "permanent": false }
+  ],
+  "rewrites": [
+    { "source": "/local/funnel.js", "destination": "/public/funnel.js" },
+    { "source": "/checkout", "destination": "/api/checkout.mjs" }
+  ]
 }
