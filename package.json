@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "mirror": "node tools/mirror.mjs",
-    "start": "node server.mjs",
+    "start": "vercel dev",
     "test": "node --test"
   }
 }
