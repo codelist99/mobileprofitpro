@@ -1,10 +1,14 @@
 {
   "version": 2,
-  "redirects": [
-    { "source": "/", "destination": "/optin-1", "permanent": false }
+  "builds": [
+    { "src": "api/checkout.mjs", "use": "@vercel/node" },
+    { "src": "**", "use": "@vercel/static" }
   ],
-  "rewrites": [
-    { "source": "/local/funnel.js", "destination": "/public/funnel.js" },
-    { "source": "/checkout", "destination": "/api/checkout.mjs" }
+  "routes": [
+    { "src": "/", "status": 307, "headers": { "Location": "/optin-1" } },
+    { "src": "/local/funnel.js", "dest": "/public/funnel.js" },
+    { "src": "/checkout/?", "dest": "/api/checkout.mjs" },
+    { "handle": "filesystem" },
+    { "src": "/(optin-1|apply-1|processing-mpp1|approved-mpp|approved-27-mpp|upgrade1-mpp1|upgrade2-mpp1|ecash-mpp1|ecash-mpp3|iiebooks1|disclaimer)/?", "dest": "/$1/index.html" }
   ]
 }
