@@ -1,0 +1,11 @@
+{
+  "name": "mobile-profit-pro",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "mirror": "node tools/mirror.mjs",
+    "start": "node server.mjs",
+    "test": "node --test"
+  }
+}
