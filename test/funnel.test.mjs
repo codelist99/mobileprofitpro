@@ -10,6 +10,21 @@ const routes=[
   'upgrade1-mpp1','upgrade2-mpp1','ecash-mpp1','ecash-mpp3','iiebooks1','disclaimer'
 ];
 
+test('Meta Pixel is loaded once through the shared consent-aware module on every page',async()=>{
+  for(const route of [...routes,'checkout']){
+    const html=await readFile(path.join(root,route,'index.html'),'utf8');
+    assert.equal((html.match(/\/meta-pixel\.js/g)||[]).length,1,`${route} must load one Pixel module`);
+    assert.doesNotMatch(html,/fbq\s*\(/,`${route} must not contain a second inline Pixel`);
+  }
+  const pixel=await readFile(path.join(root,'public','meta-pixel.js'),'utf8');
+  assert.match(pixel,/29329843126686432/);
+  assert.match(pixel,/connect\.facebook\.net\/en_US\/fbevents\.js/);
+  assert.match(pixel,/globalPrivacyControl/);
+  assert.match(pixel,/pushState/);
+  assert.match(pixel,/popstate/);
+  assert.doesNotMatch(pixel,/Purchase/);
+});
+
 test('every public funnel page is mirrored and uses local source assets',async()=>{
   for(const route of routes){
     const html=await readFile(path.join(root,route,'index.html'),'utf8');

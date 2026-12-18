@@ -1,0 +1,87 @@
+(()=>{
+  'use strict';
+
+  const pixelId='29329843126686432';
+  const consentKey='mpp_meta_consent';
+  if(window.__mppMetaPixelBooted)return;
+  window.__mppMetaPixelBooted=true;
+
+  let initialized=false;
+  let lastPage='';
+  const pageKey=()=>`${location.pathname}${location.search}`;
+  const readConsent=()=>{try{return localStorage.getItem(consentKey)}catch{return null}};
+  const saveConsent=value=>{try{localStorage.setItem(consentKey,value)}catch{}};
+  const removeBanner=()=>document.getElementById('mpp-cookie-consent')?.remove();
+
+  function trackPageView(){
+    if(!initialized)return;
+    const current=pageKey();
+    if(current===lastPage)return;
+    lastPage=current;
+    window.fbq('track','PageView');
+  }
+
+  function initialize(){
+    if(initialized)return;
+    // Official Meta Pixel base loader, loaded only after cookie consent.
+    !function(f,b,e,v,n,t,s){
+      if(f.fbq)return;
+      n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+      if(!f._fbq)f._fbq=n;
+      n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];
+      t=b.createElement(e);t.async=!0;t.src=v;
+      s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s);
+    }(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
+    window.fbq('init',pixelId);
+    initialized=true;
+    trackPageView();
+  }
+
+  function showConsent(){
+    if(document.getElementById('mpp-cookie-consent'))return;
+    const banner=document.createElement('aside');
+    banner.id='mpp-cookie-consent';
+    banner.setAttribute('role','dialog');
+    banner.setAttribute('aria-label','Cookie preferences');
+    banner.innerHTML='<p>We use optional cookies to measure website visits and improve our advertising. You can allow or decline these cookies.</p><div><button type="button" data-consent="declined">Decline</button><button type="button" data-consent="granted">Allow cookies</button></div>';
+    Object.assign(banner.style,{position:'fixed',zIndex:'2147483647',left:'16px',right:'16px',bottom:'16px',maxWidth:'760px',margin:'auto',padding:'16px 18px',borderRadius:'10px',background:'#fff',color:'#17213a',boxShadow:'0 8px 32px rgba(0,0,0,.28)',font:'15px/1.4 Arial,sans-serif',display:'flex',alignItems:'center',gap:'16px'});
+    Object.assign(banner.querySelector('p').style,{margin:'0',flex:'1'});
+    Object.assign(banner.querySelector('div').style,{display:'flex',gap:'8px',flexWrap:'wrap'});
+    banner.querySelectorAll('button').forEach(button=>Object.assign(button.style,{border:'1px solid #1b4f9c',borderRadius:'6px',padding:'9px 13px',background:button.dataset.consent==='granted'?'#1b4f9c':'#fff',color:button.dataset.consent==='granted'?'#fff':'#1b4f9c',font:'bold 14px Arial,sans-serif',cursor:'pointer'}));
+    banner.addEventListener('click',event=>{
+      const choice=event.target.closest('[data-consent]')?.dataset.consent;
+      if(!choice)return;
+      saveConsent(choice);
+      removeBanner();
+      if(choice==='granted')initialize();
+    });
+    document.body.appendChild(banner);
+  }
+
+  function boot(){
+    const consent=readConsent();
+    if(consent==='granted')return initialize();
+    if(consent==='declined'||navigator.globalPrivacyControl===true)return;
+    showConsent();
+  }
+
+  const notifyNavigation=()=>queueMicrotask(trackPageView);
+  for(const method of ['pushState','replaceState']){
+    const original=history[method];
+    history[method]=function(...args){
+      const result=original.apply(this,args);
+      notifyNavigation();
+      return result;
+    };
+  }
+  addEventListener('popstate',notifyNavigation);
+
+  window.MobileProfitProPrivacy={
+    allow(){saveConsent('granted');removeBanner();initialize()},
+    decline(){saveConsent('declined');removeBanner()},
+    reset(){try{localStorage.removeItem(consentKey)}catch{};if(document.readyState!=='loading')showConsent()}
+  };
+
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});
+  else boot();
+})();
