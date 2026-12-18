@@ -17,7 +17,9 @@ test('Meta Pixel is loaded once through the shared consent-aware module on every
     assert.doesNotMatch(html,/fbq\s*\(/,`${route} must not contain a second inline Pixel`);
   }
   const pixel=await readFile(path.join(root,'public','meta-pixel.js'),'utf8');
-  assert.match(pixel,/29329843126686432/);
+  assert.doesNotMatch(pixel,/29329843126686432/);
+  assert.doesNotMatch(pixel,/1163640129625529/);
+  assert.match(pixel,/\/api\/meta-config/);
   assert.match(pixel,/connect\.facebook\.net\/en_US\/fbevents\.js/);
   assert.match(pixel,/globalPrivacyControl/);
   assert.match(pixel,/pushState/);

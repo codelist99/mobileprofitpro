@@ -1,7 +1,7 @@
 (()=>{
   'use strict';
 
-  const pixelId='29329843126686432';
+  let pixelId='';
   const consentKey='mpp_meta_consent';
   const pendingKey='mpp_meta_pending_purchases';
   const sentPrefix='mpp_meta_purchase_sent:';
@@ -9,6 +9,7 @@
   window.__mppMetaPixelBooted=true;
 
   let initialized=false;
+  let initialization=null;
   let lastPage='';
   const pageKey=()=>`${location.pathname}${location.search}`;
   const readConsent=()=>{try{return localStorage.getItem(consentKey)}catch{return null}};
@@ -17,6 +18,18 @@
   const storageGet=key=>{try{return localStorage.getItem(key)}catch{return null}};
   const storageSet=(key,value)=>{try{localStorage.setItem(key,value);return true}catch{return false}};
   const storageRemove=key=>{try{localStorage.removeItem(key)}catch{}};
+  const cookie=name=>document.cookie.split(';').map(value=>value.trim()).find(value=>value.startsWith(`${name}=`))?.slice(name.length+1)||'';
+
+  function trackingContext(){
+    if(readConsent()!=='granted'||navigator.globalPrivacyControl===true)return{consent:false};
+    const fbclid=new URLSearchParams(location.search).get('fbclid');
+    return{
+      consent:true,
+      eventSourceUrl:location.href,
+      fbp:cookie('_fbp'),
+      fbc:cookie('_fbc')||(fbclid?`fb.1.${Date.now()}.${fbclid}`:'')
+    };
+  }
 
   function validPurchase(receipt){
     if(!receipt||typeof receipt!=='object')return null;
@@ -76,8 +89,15 @@
     window.fbq('track','PageView');
   }
 
-  function initialize(){
+  async function initialize(){
     if(initialized||navigator.globalPrivacyControl===true)return;
+    if(initialization)return initialization;
+    initialization=(async()=>{
+      const response=await fetch('/api/meta-config',{credentials:'same-origin'});
+      if(!response.ok)throw Error('Tracking configuration unavailable');
+      const config=await response.json();
+      if(!/^\d+$/.test(String(config.pixelId||'')))throw Error('Tracking configuration invalid');
+      pixelId=String(config.pixelId);
     // Official Meta Pixel base loader, loaded only after cookie consent.
     !function(f,b,e,v,n,t,s){
       if(f.fbq)return;
@@ -91,6 +111,8 @@
     initialized=true;
     trackPageView();
     flushPurchases();
+    })().catch(()=>{}).finally(()=>{initialization=null});
+    return initialization;
   }
 
   function showConsent(){
@@ -139,7 +161,7 @@
     decline(){saveConsent('declined');removeBanner();clearPending()},
     reset(){try{localStorage.removeItem(consentKey)}catch{};if(document.readyState!=='loading')showConsent()}
   };
-  window.MobileProfitProTracking={purchase:trackPurchase};
+  window.MobileProfitProTracking={purchase:trackPurchase,context:trackingContext};
 
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});
   else boot();
