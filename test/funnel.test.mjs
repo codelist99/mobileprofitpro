@@ -11,7 +11,7 @@ const routes=[
 ];
 
 test('Meta Pixel is loaded once through the shared consent-aware module on every page',async()=>{
-  for(const route of [...routes,'checkout']){
+  for(const route of [...routes,'checkout','thank-you']){
     const html=await readFile(path.join(root,route,'index.html'),'utf8');
     assert.equal((html.match(/\/meta-pixel\.js/g)||[]).length,1,`${route} must load one Pixel module`);
     assert.doesNotMatch(html,/fbq\s*\(/,`${route} must not contain a second inline Pixel`);
@@ -52,6 +52,10 @@ test('public route graph points to the recovered local pages',async()=>{
   assert.match(approved,/href=["']\/checkout/);
   const discount=await readFile(path.join(root,'approved-27-mpp','index.html'),'utf8');
   assert.match(discount,/\/checkout\?offer=discount/);
+  const confirmation=await readFile(path.join(root,'thank-you','index.html'),'utf8');
+  assert.match(confirmation,/Your Order Is Complete/);
+  assert.equal(funnel.offers['/iiebooks1'].accept,'/thank-you');
+  assert.equal(funnel.offers['/iiebooks1'].decline,'/thank-you');
 });
 
 test('recovered paid offer graph preserves every upsell and downsell',()=>{

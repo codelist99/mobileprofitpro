@@ -10,6 +10,6 @@
     { "src": "/meta-pixel.js", "dest": "/public/meta-pixel.js" },
     { "src": "/api/(.*)", "dest": "/api/index.mjs" },
     { "handle": "filesystem" },
-    { "src": "/(optin-1|apply-1|processing-mpp1|approved-mpp|approved-27-mpp|upgrade1-mpp1|upgrade2-mpp1|ecash-mpp1|ecash-mpp3|iiebooks1|disclaimer|checkout)/?", "dest": "/$1/index.html" }
+    { "src": "/(optin-1|apply-1|processing-mpp1|approved-mpp|approved-27-mpp|upgrade1-mpp1|upgrade2-mpp1|ecash-mpp1|ecash-mpp3|iiebooks1|disclaimer|checkout|thank-you)/?", "dest": "/$1/index.html" }
   ]
 }
