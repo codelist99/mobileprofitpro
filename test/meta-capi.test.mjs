@@ -52,3 +52,7 @@ test('skips CAPI entirely without consent and retries transient failures safely'
   assert.equal(failed.reason,'unavailable');
   assert.equal(calls,3);
 });
+
+test('does not fabricate a CAPI event when the verified transaction has no timestamp',()=>{
+  assert.equal(buildMetaPurchaseEvent({purchase:{...purchase,eventTime:null},customer,tracking}),null);
+});
