@@ -47,3 +47,13 @@ test('recovered paid offer graph preserves every upsell and downsell',()=>{
   assert.equal(funnel.offers['/upgrade1-mpp1'].decline,'/upgrade2-mpp1');
   assert.equal(funnel.offers['/ecash-mpp1'].decline,'/ecash-mpp3');
 });
+
+test('browser one-click routing matches the recovered paid offer graph',async()=>{
+  const client=await readFile(path.join(root,'public','funnel.js'),'utf8');
+  for(const[route,offer]of Object.entries(funnel.offers)){
+    assert.match(client,new RegExp(route.replaceAll('/','\\/')));
+    assert.match(client,new RegExp(offer.key));
+    assert.match(client,new RegExp(offer.accept.replaceAll('/','\\/')));
+    assert.match(client,new RegExp(offer.decline.replaceAll('/','\\/')));
+  }
+});
