@@ -40,6 +40,7 @@ test('sends to current Graph API without exposing the access token in URL or bod
   assert.doesNotMatch(captured.options.body,/server-secret-token/);
   const event=JSON.parse(captured.options.body).data[0];
   assert.equal(event.event_id,purchase.transactionId);
+  assert.equal(JSON.parse(captured.options.body).test_event_code,'TEST34118');
 });
 
 test('skips CAPI entirely without consent and retries transient failures safely',async()=>{
