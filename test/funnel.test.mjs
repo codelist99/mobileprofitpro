@@ -22,7 +22,9 @@ test('Meta Pixel is loaded once through the shared consent-aware module on every
   assert.match(pixel,/globalPrivacyControl/);
   assert.match(pixel,/pushState/);
   assert.match(pixel,/popstate/);
-  assert.doesNotMatch(pixel,/Purchase/);
+  assert.match(pixel,/fbq\('track','Purchase'/);
+  assert.match(pixel,/eventID:purchase\.transactionId/);
+  assert.match(pixel,/mpp_meta_purchase_sent:/);
 });
 
 test('every public funnel page is mirrored and uses local source assets',async()=>{

@@ -3,6 +3,8 @@
 
   const pixelId='29329843126686432';
   const consentKey='mpp_meta_consent';
+  const pendingKey='mpp_meta_pending_purchases';
+  const sentPrefix='mpp_meta_purchase_sent:';
   if(window.__mppMetaPixelBooted)return;
   window.__mppMetaPixelBooted=true;
 
@@ -12,6 +14,59 @@
   const readConsent=()=>{try{return localStorage.getItem(consentKey)}catch{return null}};
   const saveConsent=value=>{try{localStorage.setItem(consentKey,value)}catch{}};
   const removeBanner=()=>document.getElementById('mpp-cookie-consent')?.remove();
+  const storageGet=key=>{try{return localStorage.getItem(key)}catch{return null}};
+  const storageSet=(key,value)=>{try{localStorage.setItem(key,value);return true}catch{return false}};
+  const storageRemove=key=>{try{localStorage.removeItem(key)}catch{}};
+
+  function validPurchase(receipt){
+    if(!receipt||typeof receipt!=='object')return null;
+    const transactionId=String(receipt.transactionId||'').trim();
+    const amount=Number(receipt.amount);
+    const currency=String(receipt.currency||'').trim().toUpperCase();
+    const productId=String(receipt.productId||'').trim();
+    const productName=String(receipt.productName||'').trim();
+    return transactionId&&Number.isFinite(amount)&&amount>0&&currency&&productId&&productName?{transactionId,amount,currency,productId,productName}:null;
+  }
+
+  function pendingPurchases(){
+    try{const value=JSON.parse(storageGet(pendingKey)||'[]');return Array.isArray(value)?value:[]}catch{return[]}
+  }
+
+  function clearPending(){storageRemove(pendingKey)}
+
+  function sendPurchase(receipt){
+    const purchase=validPurchase(receipt);
+    if(!purchase||!initialized||readConsent()!=='granted'||navigator.globalPrivacyControl===true)return false;
+    const sentKey=`${sentPrefix}${purchase.transactionId}`;
+    if(storageGet(sentKey)==='1')return false;
+    storageSet(sentKey,'1');
+    window.fbq('track','Purchase',{
+      value:purchase.amount,
+      currency:purchase.currency,
+      content_ids:[purchase.productId],
+      content_name:purchase.productName,
+      content_type:'product',
+      transaction_id:purchase.transactionId
+    },{eventID:purchase.transactionId});
+    return true;
+  }
+
+  function flushPurchases(){
+    const queued=pendingPurchases();
+    clearPending();
+    for(const purchase of queued)sendPurchase(purchase);
+  }
+
+  function trackPurchase(receipt){
+    const purchase=validPurchase(receipt);
+    if(!purchase||navigator.globalPrivacyControl===true||readConsent()==='declined')return false;
+    if(storageGet(`${sentPrefix}${purchase.transactionId}`)==='1')return false;
+    if(initialized&&readConsent()==='granted')return sendPurchase(purchase);
+    const queued=pendingPurchases().filter(item=>item?.transactionId!==purchase.transactionId);
+    queued.push(purchase);
+    storageSet(pendingKey,JSON.stringify(queued.slice(-50)));
+    return true;
+  }
 
   function trackPageView(){
     if(!initialized)return;
@@ -22,7 +77,7 @@
   }
 
   function initialize(){
-    if(initialized)return;
+    if(initialized||navigator.globalPrivacyControl===true)return;
     // Official Meta Pixel base loader, loaded only after cookie consent.
     !function(f,b,e,v,n,t,s){
       if(f.fbq)return;
@@ -35,6 +90,7 @@
     window.fbq('init',pixelId);
     initialized=true;
     trackPageView();
+    flushPurchases();
   }
 
   function showConsent(){
@@ -54,14 +110,16 @@
       saveConsent(choice);
       removeBanner();
       if(choice==='granted')initialize();
+      else clearPending();
     });
     document.body.appendChild(banner);
   }
 
   function boot(){
     const consent=readConsent();
+    if(navigator.globalPrivacyControl===true){clearPending();return}
     if(consent==='granted')return initialize();
-    if(consent==='declined'||navigator.globalPrivacyControl===true)return;
+    if(consent==='declined'){clearPending();return}
     showConsent();
   }
 
@@ -78,9 +136,10 @@
 
   window.MobileProfitProPrivacy={
     allow(){saveConsent('granted');removeBanner();initialize()},
-    decline(){saveConsent('declined');removeBanner()},
+    decline(){saveConsent('declined');removeBanner();clearPending()},
     reset(){try{localStorage.removeItem(consentKey)}catch{};if(document.readyState!=='loading')showConsent()}
   };
+  window.MobileProfitProTracking={purchase:trackPurchase};
 
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});
   else boot();

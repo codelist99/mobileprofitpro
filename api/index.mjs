@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { funnel } from '../config/funnel.mjs';
+import { verifiedPurchase } from '../lib/purchase-receipt.mjs';
 
 const commasBase='https://www.fanbasis.com/public-api';
 const creatorId=process.env.COMMAS_CREATOR_ID||'impact-edge-llc';
@@ -41,23 +42,25 @@ export default async function handler(request,response){
     if(request.method==='GET'&&route==='/checkout-config'){
       const offer=url.searchParams.get('offer')==='discount'?'discount':'standard',front=funnel.frontEnd[offer],id=productId(offer);
       if(!process.env.COMMAS_API_KEY||!process.env.COMMAS_EMBED_SECRET||!id)return json(response,503,{error:'Secure checkout is still being configured.'});
-      return json(response,200,{gateway:'commas',creatorId,productId:id,checkoutSessionSecret:process.env.COMMAS_EMBED_SECRET,environment:'production',offer,product:{name:`Mobile Profit Pro${offer==='discount'?' — Special Offer':''}`,amount:front.amount}});
+      return json(response,200,{gateway:'commas',creatorId,productId:id,checkoutSessionSecret:process.env.COMMAS_EMBED_SECRET,environment:'production',offer,product:{name:front.name,amount:front.amount}});
     }
     if(request.method==='POST'&&route==='/checkout-complete'){
       const input=await readBody(request),offer=input.offer==='discount'?'discount':'standard',front=funnel.frontEnd[offer],expectedProduct=productId(offer),transactionId=clean(input.transactionId),email=clean(input.email).toLowerCase();
       if(!transactionId||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return json(response,400,{error:'The approved order is missing its confirmation details.'});
       const transaction=await commas(`/transactions/${encodeURIComponent(transactionId)}`),transactionProduct=String(transaction.product?.id||transaction.service?.id||''),amount=Number(transaction.amount);
       if(transactionProduct!==String(expectedProduct)||Math.abs(amount-front.amount)>.001)return json(response,409,{error:'Payment confirmation did not match this Mobile Profit Pro offer.'});
-      const profile=await commasProfile(email),session={id:crypto.randomUUID(),email,first_name:clean(input.first_name),last_name:clean(input.last_name),phone:clean(input.phone),customerId:profile.customerId,paymentMethodId:profile.paymentMethodId,purchased:['front'],createdAt:Date.now()};
-      setSession(response,session);return json(response,200,{ok:true,next:funnel.frontEnd.firstUpsell});
+      const purchase=verifiedPurchase(transaction,{transactionId,expectedAmount:front.amount,productId:expectedProduct,productName:front.name,defaultCurrency:front.currency});
+      const profile=await commasProfile(email),session={id:crypto.randomUUID(),email,first_name:clean(input.first_name),last_name:clean(input.last_name),phone:clean(input.phone),customerId:profile.customerId,paymentMethodId:profile.paymentMethodId,purchased:['front'],purchases:{front:purchase},createdAt:Date.now()};
+      setSession(response,session);return json(response,200,{ok:true,next:funnel.frontEnd.firstUpsell,purchase});
     }
     if(request.method==='POST'&&route==='/purchase'){
       const session=decode(request);if(!session)return json(response,401,{error:'Your secure checkout session expired. Return to checkout before adding this upgrade.'});
       const input=await readBody(request),offer=offerByKey(clean(input.product));if(!offer)return json(response,400,{error:'Unknown upgrade.'});
-      if(session.purchased.includes(offer.key))return json(response,200,{ok:true,next:offer.accept,alreadyPurchased:true});
+      if(session.purchased.includes(offer.key))return json(response,200,{ok:true,next:offer.accept,alreadyPurchased:true,purchase:session.purchases?.[offer.key]||null});
       const result=await commas(`/customers/${encodeURIComponent(session.customerId)}/charge`,{method:'POST',idempotencyKey:`mpp-${session.id}-${offer.key}`,body:{payment_method_id:session.paymentMethodId,amount_cents:Math.round(offer.amount*100),description:`Mobile Profit Pro — ${offer.key}`,metadata:{offer:'mobile-profit-pro',product:offer.key,session_id:session.id}}});
       const transactionId=String(result.transaction_id||result.id||result.transaction?.id||'');if(!transactionId)throw Error('Commas did not return an approval confirmation.');
-      setSession(response,{...session,purchased:[...session.purchased,offer.key]});return json(response,200,{ok:true,next:offer.accept,transactionId});
+      const purchase=verifiedPurchase(result,{transactionId,expectedAmount:offer.amount,productId:offer.productId,productName:offer.name,defaultCurrency:offer.currency});
+      setSession(response,{...session,purchased:[...session.purchased,offer.key],purchases:{...(session.purchases||{}),[offer.key]:purchase}});return json(response,200,{ok:true,next:offer.accept,transactionId,purchase});
     }
     return json(response,404,{error:'Not found'});
   }catch(error){return json(response,409,{error:error.message||'Payment request failed.'})}

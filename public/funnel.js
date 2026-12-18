@@ -30,6 +30,6 @@
     if(!decline&&!accept)return;event.preventDefault();event.stopImmediatePropagation();
     if(decline)return location.assign(withQuery(offer.decline));if(target.dataset.mppProcessing==='true')return;
     const previous=target.innerHTML;target.dataset.mppProcessing='true';target.setAttribute('aria-busy','true');target.style.pointerEvents='none';target.style.opacity='.72';target.innerHTML='PROCESSING…';
-    try{const response=await fetch('/api/purchase',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({product:offer.product})}),data=await response.json();if(!response.ok)throw Error(data.error||'The upgrade could not be completed');location.assign(withQuery(data.next))}catch(error){target.innerHTML=previous;target.style.pointerEvents='';target.style.opacity='';delete target.dataset.mppProcessing;target.removeAttribute('aria-busy');alert(error.message)}
+    try{const response=await fetch('/api/purchase',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({product:offer.product})}),data=await response.json();if(!response.ok)throw Error(data.error||'The upgrade could not be completed');window.MobileProfitProTracking?.purchase(data.purchase);location.assign(withQuery(data.next))}catch(error){target.innerHTML=previous;target.style.pointerEvents='';target.style.opacity='';delete target.dataset.mppProcessing;target.removeAttribute('aria-busy');alert(error.message)}
   },true);
 })();
