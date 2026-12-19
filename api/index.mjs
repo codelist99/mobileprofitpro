@@ -1,13 +1,17 @@
 import crypto from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { funnel } from '../config/funnel.mjs';
 import { verifiedPurchase } from '../lib/purchase-receipt.mjs';
 import { sendMetaPurchase } from '../lib/meta-capi.mjs';
+import { handleAdminApi, adminOk } from '../lib/admin-api.mjs';
+import { upsertLead, addEvent, one, run } from '../lib/database.mjs';
 
 const commasBase='https://www.fanbasis.com/public-api';
 const creatorId=process.env.COMMAS_CREATOR_ID||'impact-edge-llc';
 const cookieName='mpp_checkout';
 const json=(response,status,payload)=>response.status(status).json(payload);
 const clean=value=>String(value??'').trim();
+const databaseConfigured=()=>Boolean(process.env.DATABASE_URL);
 
 async function readBody(request){
   if(request.body&&typeof request.body==='object')return request.body;
@@ -56,10 +60,42 @@ function metaTracking(request,input={}){
 async function deliverMeta(purchase,customer,tracking){
   try{return await sendMetaPurchase({purchase,customer,tracking})}catch{return{sent:false,reason:'unavailable'}}
 }
+async function recordFront({input,offer,purchase,profile,request}){
+  if(!databaseConfigured())return null;
+  const {lead}=await upsertLead({email:clean(input.email),phone:clean(input.phone),first_name:clean(input.first_name),last_name:clean(input.last_name),source:'checkout',landing_page:'/checkout',ip:clean(request.headers['x-forwarded-for']).split(',')[0].trim()});
+  const productKey=offer==='discount'?'front_discount':'front',now=new Date((purchase.eventTime||Math.floor(Date.now()/1000))*1000).toISOString();
+  await run(`INSERT INTO orders(lead_id,product_id,product_name,amount,currency,status,gateway,transaction_id,response_code,response_message,created_at,updated_at) VALUES($1,$2,$3,$4,$5,'paid','commas',$6,'succeeded','Approved',$7,$7) ON CONFLICT(lead_id,product_id) DO UPDATE SET product_name=excluded.product_name,amount=excluded.amount,currency=excluded.currency,status='paid',gateway='commas',transaction_id=excluded.transaction_id,response_code='succeeded',response_message='Approved',updated_at=excluded.updated_at`,[lead.id,productKey,purchase.productName,purchase.amount,purchase.currency,purchase.transactionId,now]);
+  await run(`INSERT INTO gateway_profiles(lead_id,gateway,customer_profile_id,payment_profile_id,created_at,updated_at) VALUES($1,'commas',$2,$3,NOW(),NOW()) ON CONFLICT(lead_id) DO UPDATE SET gateway='commas',customer_profile_id=excluded.customer_profile_id,payment_profile_id=excluded.payment_profile_id,updated_at=NOW()`,[lead.id,profile.customerId,profile.paymentMethodId]);
+  await addEvent(lead.id,'sale',{value:purchase.amount,currency:purchase.currency,product_id:productKey,transaction_id:purchase.transactionId,metadata:{gateway:'commas'}});
+  return Number(lead.id);
+}
+async function pendingUpgrade(session,offer){
+  if(!databaseConfigured())return null;
+  const {lead}=await upsertLead({email:session.email,phone:session.phone,first_name:session.first_name,last_name:session.last_name,source:'checkout'});
+  const existing=await one('SELECT * FROM orders WHERE lead_id=$1 AND product_id=$2',[lead.id,offer.key]);
+  if(existing?.status==='paid')return{lead,order:existing,paid:true};
+  const order=(await run(`INSERT INTO orders(lead_id,product_id,product_name,amount,currency,status,gateway,created_at,updated_at) VALUES($1,$2,$3,$4,$5,'pending','commas',NOW(),NOW()) ON CONFLICT(lead_id,product_id) DO UPDATE SET product_name=excluded.product_name,amount=excluded.amount,currency=excluded.currency,status='pending',gateway='commas',response_code='',response_message='',updated_at=NOW() RETURNING *`,[lead.id,offer.key,offer.name,offer.amount,offer.currency]))[0];
+  return{lead,order,paid:false};
+}
+async function recordUpgrade(result,offer,purchase){
+  if(!result)return;
+  await run(`UPDATE orders SET status='paid',transaction_id=$1,response_code='succeeded',response_message='Approved',updated_at=NOW() WHERE id=$2`,[purchase.transactionId,result.order.id]);
+  await addEvent(result.lead.id,'sale',{value:purchase.amount,currency:purchase.currency,product_id:offer.key,transaction_id:purchase.transactionId,metadata:{gateway:'commas',one_click:true}});
+}
+async function recordUpgradeFailure(result,error){
+  if(!result||result.paid)return;
+  await run(`UPDATE orders SET status='declined',response_code=$1,response_message=$2,updated_at=NOW() WHERE id=$3`,[clean(error.status||error.code),clean(error.message).slice(0,500),result.order.id]);
+}
 
 export default async function handler(request,response){
   try{
-    const url=new URL(request.url,`https://${request.headers.host||'localhost'}`),route=url.pathname.replace(/^\/api\/?/,'/');
+    const url=new URL(request.url,`https://${request.headers.host||'localhost'}`);
+    if(url.searchParams.get('__admin')==='1'){
+      const file=adminOk(request)?'admin.html':'admin-login.html',html=await readFile(new URL(`../public/${file}`,import.meta.url),'utf8');
+      response.setHeader('content-type','text/html; charset=utf-8');response.setHeader('cache-control','no-store');return response.status(200).send(html);
+    }
+    if(url.pathname.startsWith('/api/admin/'))return await handleAdminApi(request,response,url);
+    const route=url.pathname.replace(/^\/api\/?/,'/');
     if(request.method==='GET'&&route==='/checkout-config'){
       const offer=url.searchParams.get('offer')==='discount'?'discount':'standard',front=funnel.frontEnd[offer],id=productId(offer);
       if(!process.env.COMMAS_API_KEY||!process.env.COMMAS_EMBED_SECRET||!id)return json(response,503,{error:'Secure checkout is still being configured.'});
@@ -76,7 +112,7 @@ export default async function handler(request,response){
       const transaction=await commas(`/transactions/${encodeURIComponent(transactionId)}`),transactionProduct=String(transaction.product?.id||transaction.service?.id||''),amount=Number(transaction.amount);
       if(transactionProduct!==String(expectedProduct)||Math.abs(amount-front.amount)>.001)return json(response,409,{error:'Payment confirmation did not match this Mobile Profit Pro offer.'});
       const purchase=verifiedPurchase(transaction,{transactionId,expectedAmount:front.amount,productId:expectedProduct,productName:front.name,defaultCurrency:front.currency});
-      const profile=await commasProfile(email),tracking=metaTracking(request,input.tracking),prior=decode(request),alreadyDelivered=prior?.purchases?.front?.transactionId===transactionId&&prior?.metaDelivered?.[transactionId]===true,meta=alreadyDelivered?{sent:true}:await deliverMeta(purchase,{email,phone:clean(input.phone)},tracking),session={id:crypto.randomUUID(),email,first_name:clean(input.first_name),last_name:clean(input.last_name),phone:clean(input.phone),customerId:profile.customerId,paymentMethodId:profile.paymentMethodId,purchased:['front'],purchases:{front:purchase},metaDelivered:{[purchase.transactionId]:meta.sent===true},createdAt:Date.now()};
+      const profile=await commasProfile(email),leadId=await recordFront({input,offer,purchase,profile,request}),tracking=metaTracking(request,input.tracking),prior=decode(request),alreadyDelivered=prior?.purchases?.front?.transactionId===transactionId&&prior?.metaDelivered?.[transactionId]===true,meta=alreadyDelivered?{sent:true}:await deliverMeta(purchase,{email,phone:clean(input.phone)},tracking),session={id:crypto.randomUUID(),leadId,email,first_name:clean(input.first_name),last_name:clean(input.last_name),phone:clean(input.phone),customerId:profile.customerId,paymentMethodId:profile.paymentMethodId,purchased:['front'],purchases:{front:purchase},metaDelivered:{[purchase.transactionId]:meta.sent===true},createdAt:Date.now()};
       setSession(response,session);return json(response,200,{ok:true,next:funnel.frontEnd.firstUpsell,purchase});
     }
     if(request.method==='POST'&&route==='/purchase'){
@@ -91,12 +127,26 @@ export default async function handler(request,response){
         }
         return json(response,200,{ok:true,next:offer.accept,alreadyPurchased:true,purchase});
       }
-      const result=await commas(`/customers/${encodeURIComponent(session.customerId)}/charge`,{method:'POST',idempotencyKey:`mpp-${session.id}-${offer.key}`,body:{payment_method_id:session.paymentMethodId,amount_cents:Math.round(offer.amount*100),description:`Mobile Profit Pro — ${offer.key}`,metadata:{offer:'mobile-profit-pro',product:offer.key,session_id:session.id}}});
-      const transactionId=String(result.transaction_id||result.id||result.transaction?.id||'');if(!transactionId)throw Error('Commas did not return an approval confirmation.');
-      let verifiedResult=result;if(!hasTransactionTime(result)){try{verifiedResult={...result,...await commas(`/transactions/${encodeURIComponent(transactionId)}`)}}catch{}}
-      const purchase=verifiedPurchase(verifiedResult,{transactionId,expectedAmount:offer.amount,productId:offer.productId,productName:offer.name,defaultCurrency:offer.currency});
+      const pending=await pendingUpgrade(session,offer);
+      if(pending?.paid){const purchase={transactionId:pending.order.transaction_id,amount:Number(pending.order.amount),currency:pending.order.currency,productId:offer.productId,productName:pending.order.product_name,eventTime:Math.floor(new Date(pending.order.updated_at).getTime()/1000)};setSession(response,{...session,purchased:[...new Set([...session.purchased,offer.key])],purchases:{...(session.purchases||{}),[offer.key]:purchase}});return json(response,200,{ok:true,next:offer.accept,alreadyPurchased:true,purchase})}
+      let result,purchase,transactionId;
+      try{
+        result=await commas(`/customers/${encodeURIComponent(session.customerId)}/charge`,{method:'POST',idempotencyKey:`mpp-${session.id}-${offer.key}`,body:{payment_method_id:session.paymentMethodId,amount_cents:Math.round(offer.amount*100),description:`Mobile Profit Pro — ${offer.key}`,metadata:{offer:'mobile-profit-pro',product:offer.key,session_id:session.id}}});
+        transactionId=String(result.transaction_id||result.id||result.transaction?.id||'');if(!transactionId)throw Error('Commas did not return an approval confirmation.');
+        let verifiedResult=result;if(!hasTransactionTime(result)){try{verifiedResult={...result,...await commas(`/transactions/${encodeURIComponent(transactionId)}`)}}catch{}}
+        purchase=verifiedPurchase(verifiedResult,{transactionId,expectedAmount:offer.amount,productId:offer.productId,productName:offer.name,defaultCurrency:offer.currency});
+        await recordUpgrade(pending,offer,purchase);
+      }catch(error){await recordUpgradeFailure(pending,error);throw error}
       const meta=await deliverMeta(purchase,{email:session.email,phone:session.phone},tracking);
       setSession(response,{...session,purchased:[...session.purchased,offer.key],purchases:{...(session.purchases||{}),[offer.key]:purchase},metaDelivered:{...(session.metaDelivered||{}),[purchase.transactionId]:meta.sent===true}});return json(response,200,{ok:true,next:offer.accept,transactionId,purchase});
+    }
+    if(request.method==='POST'&&route==='/events'){
+      const input=await readBody(request);if(databaseConfigured())await addEvent(null,clean(input.type)||'event',{page:clean(input.page),product_id:clean(input.product_id),metadata:input});
+      return json(response,201,{ok:true});
+    }
+    if(request.method==='POST'&&route==='/leads'){
+      const input=await readBody(request);if(!databaseConfigured())return json(response,201,{ok:true});
+      const result=await upsertLead(input);await addEvent(result.lead.id,'opt_in',{page:input.landing_page,metadata:input});return json(response,201,{ok:true,id:Number(result.lead.id)});
     }
     return json(response,404,{error:'Not found'});
   }catch(error){return json(response,409,{error:error.message||'Payment request failed.'})}

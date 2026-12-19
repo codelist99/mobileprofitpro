@@ -33,3 +33,12 @@
     try{const response=await fetch('/api/purchase',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({product:offer.product,tracking:window.MobileProfitProTracking?.context?.()||{consent:false}})}),data=await response.json();if(!response.ok)throw Error(data.error||'The upgrade could not be completed');window.MobileProfitProTracking?.purchase(data.purchase);location.assign(withQuery(data.next))}catch(error){target.innerHTML=previous;target.style.pointerEvents='';target.style.opacity='';delete target.dataset.mppProcessing;target.removeAttribute('aria-busy');alert(error.message)}
   },true);
 })();
+(()=>{
+  if(window.__mppOfferTracking)return;window.__mppOfferTracking=true;
+  const params=new URLSearchParams(location.search),attribution=Object.fromEntries(['aid','tid','utm_source','utm_campaign'].map(key=>[key,params.get(key)||localStorage.getItem(`mpp_${key}`)||'']));
+  Object.entries(attribution).forEach(([key,value])=>value&&localStorage.setItem(`mpp_${key}`,value));
+  let sessionId=sessionStorage.getItem('mpp_tracking_session');if(!sessionId){sessionId=crypto.randomUUID?.()||`${Date.now()}-${Math.random().toString(36).slice(2)}`;sessionStorage.setItem('mpp_tracking_session',sessionId)}
+  const context={...attribution,session_id:sessionId,device:innerWidth<768?'Mobile':innerWidth<1100?'Tablet':'Desktop'},send=(url,data)=>fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),keepalive:true}).catch(()=>{});
+  send('/api/events',{type:'page_view',page:location.pathname,...context});
+  document.addEventListener('submit',event=>{const form=event.target,data=Object.fromEntries(new FormData(form)),email=data.email||data.Email||form.querySelector('input[type=email]')?.value,phone=data.phone||data.Phone||form.querySelector('input[type=tel]')?.value;if(email||phone)send('/api/leads',{...data,email,phone,landing_page:location.pathname,...attribution})},true);
+})();
