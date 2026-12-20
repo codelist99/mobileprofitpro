@@ -8,6 +8,7 @@ import { upsertLead, addEvent, one, run } from '../lib/database.mjs';
 
 const commasBase='https://www.fanbasis.com/public-api';
 const creatorId=process.env.COMMAS_CREATOR_ID||'impact-edge-llc';
+const commasMerchantAccount=`commas:${creatorId}`;
 const cookieName='mpp_checkout';
 const json=(response,status,payload)=>response.status(status).json(payload);
 const clean=value=>String(value??'').trim();
@@ -64,7 +65,7 @@ async function recordFront({input,offer,purchase,request}){
   if(!databaseConfigured())return null;
   const {lead}=await upsertLead({email:clean(input.email),phone:clean(input.phone),first_name:clean(input.first_name),last_name:clean(input.last_name),source:'checkout',landing_page:'/checkout',ip:clean(request.headers['x-forwarded-for']).split(',')[0].trim()});
   const productKey=offer==='discount'?'front_discount':'front',now=new Date((purchase.eventTime||Math.floor(Date.now()/1000))*1000).toISOString(),existing=await one('SELECT status,transaction_id FROM orders WHERE lead_id=$1 AND product_id=$2',[lead.id,productKey]),alreadyRecorded=existing?.status==='paid'&&String(existing.transaction_id)===String(purchase.transactionId);
-  await run(`INSERT INTO orders(lead_id,product_id,product_name,amount,currency,status,gateway,transaction_id,response_code,response_message,created_at,updated_at) VALUES($1,$2,$3,$4,$5,'paid','commas',$6,'succeeded','Approved',$7,$7) ON CONFLICT(lead_id,product_id) DO UPDATE SET product_name=excluded.product_name,amount=excluded.amount,currency=excluded.currency,status='paid',gateway='commas',transaction_id=excluded.transaction_id,response_code='succeeded',response_message='Approved',updated_at=excluded.updated_at`,[lead.id,productKey,purchase.productName,purchase.amount,purchase.currency,purchase.transactionId,now]);
+  await run(`INSERT INTO orders(lead_id,product_id,product_name,amount,currency,status,gateway,merchant_account,transaction_id,response_code,response_message,created_at,updated_at) VALUES($1,$2,$3,$4,$5,'paid','commas',$6,$7,'succeeded','Approved',$8,$8) ON CONFLICT(lead_id,product_id) DO UPDATE SET product_name=excluded.product_name,amount=excluded.amount,currency=excluded.currency,status='paid',gateway='commas',merchant_account=excluded.merchant_account,transaction_id=excluded.transaction_id,response_code='succeeded',response_message='Approved',updated_at=excluded.updated_at`,[lead.id,productKey,purchase.productName,purchase.amount,purchase.currency,commasMerchantAccount,purchase.transactionId,now]);
   if(!alreadyRecorded)await addEvent(lead.id,'sale',{value:purchase.amount,currency:purchase.currency,product_id:productKey,transaction_id:purchase.transactionId,metadata:{gateway:'commas'}});
   return Number(lead.id);
 }
@@ -82,7 +83,9 @@ async function syncCommasFrontSales(){
     for(const transaction of transactions){
       const transactionId=clean(transaction.id||transaction.public_transaction_id),gatewayProduct=clean(transaction.product?.id),amount=Number(transaction.amount);let offer,front,productKey;
       if(standardIds.has(gatewayProduct)&&Math.abs(amount-funnel.frontEnd.standard.amount)<.001){offer='standard';front=funnel.frontEnd.standard;productKey='front'}else if(discountIds.has(gatewayProduct)&&Math.abs(amount-funnel.frontEnd.discount.amount)<.001){offer='discount';front=funnel.frontEnd.discount;productKey='front_discount'}else continue;
-      if(!transactionId||await one('SELECT id FROM orders WHERE transaction_id=$1',[transactionId]))continue;
+      if(!transactionId)continue;
+      const existing=await one('SELECT id FROM orders WHERE transaction_id=$1 OR ($2<>\'\' AND transaction_id=$2) LIMIT 1',[transactionId,clean(transaction.public_transaction_id)]);
+      if(existing){await run("UPDATE orders SET gateway='commas',merchant_account=$1 WHERE id=$2",[commasMerchantAccount,existing.id]);continue}
       const buyer=transaction.fan||transaction.buyer||{},email=clean(buyer.email).toLowerCase();if(!email)continue;
       const names=clean(buyer.name).split(/\s+/),firstName=names.shift()||'',lastName=names.join(' '),eventTime=Math.floor(new Date(transaction.transaction_date||Date.now()).getTime()/1000),purchase={transactionId,amount:front.amount,currency:front.currency,productId:gatewayProduct,productName:front.name,eventTime};
       await recordFront({input:{email,phone:clean(buyer.phone),first_name:firstName,last_name:lastName},offer,purchase,request:{headers:{}}});imported++;
@@ -96,12 +99,12 @@ async function pendingUpgrade(session,offer){
   const {lead}=await upsertLead({email:session.email,phone:session.phone,first_name:session.first_name,last_name:session.last_name,source:'checkout'});
   const existing=await one('SELECT * FROM orders WHERE lead_id=$1 AND product_id=$2',[lead.id,offer.key]);
   if(existing?.status==='paid')return{lead,order:existing,paid:true};
-  const order=(await run(`INSERT INTO orders(lead_id,product_id,product_name,amount,currency,status,gateway,created_at,updated_at) VALUES($1,$2,$3,$4,$5,'pending','commas',NOW(),NOW()) ON CONFLICT(lead_id,product_id) DO UPDATE SET product_name=excluded.product_name,amount=excluded.amount,currency=excluded.currency,status='pending',gateway='commas',response_code='',response_message='',updated_at=NOW() RETURNING *`,[lead.id,offer.key,offer.name,offer.amount,offer.currency]))[0];
+  const order=(await run(`INSERT INTO orders(lead_id,product_id,product_name,amount,currency,status,gateway,merchant_account,created_at,updated_at) VALUES($1,$2,$3,$4,$5,'pending','commas',$6,NOW(),NOW()) ON CONFLICT(lead_id,product_id) DO UPDATE SET product_name=excluded.product_name,amount=excluded.amount,currency=excluded.currency,status='pending',gateway='commas',merchant_account=excluded.merchant_account,response_code='',response_message='',updated_at=NOW() RETURNING *`,[lead.id,offer.key,offer.name,offer.amount,offer.currency,commasMerchantAccount]))[0];
   return{lead,order,paid:false};
 }
 async function recordUpgrade(result,offer,purchase){
   if(!result)return;
-  await run(`UPDATE orders SET status='paid',transaction_id=$1,response_code='succeeded',response_message='Approved',updated_at=NOW() WHERE id=$2`,[purchase.transactionId,result.order.id]);
+  await run(`UPDATE orders SET status='paid',merchant_account=$1,transaction_id=$2,response_code='succeeded',response_message='Approved',updated_at=NOW() WHERE id=$3`,[commasMerchantAccount,purchase.transactionId,result.order.id]);
   await addEvent(result.lead.id,'sale',{value:purchase.amount,currency:purchase.currency,product_id:offer.key,transaction_id:purchase.transactionId,metadata:{gateway:'commas',one_click:true}});
 }
 async function recordUpgradeFailure(result,error){
@@ -117,7 +120,7 @@ export default async function handler(request,response){
       response.setHeader('content-type','text/html; charset=utf-8');response.setHeader('cache-control','no-store');return response.status(200).send(html);
     }
     if(url.pathname.startsWith('/api/admin/')){
-      if(adminOk(request)&&request.method==='GET'&&url.pathname==='/api/admin/report')await syncCommasFrontSales();
+      if(adminOk(request)&&request.method==='GET')await syncCommasFrontSales();
       return await handleAdminApi(request,response,url);
     }
     const route=url.pathname.replace(/^\/api\/?/,'/');
